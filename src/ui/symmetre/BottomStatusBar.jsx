@@ -8,6 +8,14 @@ const BottomStatusBar = (function() {
   const { useContext, useMemo, useState, useEffect } = React;
 
   // ─── Timestamp Formatting ───────────────────────────────────────────────────
+  // EDT or EST from the simulated date itself. Taken from the browser's zone because
+  // the hours beside it, and every schedule in the app, are read in that zone too.
+  function zoneLabel(date) {
+    const part = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+      .formatToParts(date).find(function (p) { return p.type === 'timeZoneName'; });
+    return part ? part.value : '';
+  }
+
   // Formats simulation time as: "Aug 17, 2025 14:30:00 EDT"
   function formatSimulationTimestamp(currentRow, interpolationFraction, overrideDate) {
     // The engine owns the clock. This used to reconstruct the date from a
@@ -43,8 +51,37 @@ const BottomStatusBar = (function() {
     const minutes = String(simDate.getMinutes()).padStart(2, '0');
     const seconds = String(simDate.getSeconds()).padStart(2, '0');
 
-    return month + ' ' + day + ', ' + year + ' ' + hours + ':' + minutes + ':' + seconds + ' EDT';
+    return month + ' ' + day + ', ' + year + ' ' + hours + ':' + minutes + ':' + seconds + ' ' + zoneLabel(simDate);
   }
+
+  /**
+   * The clock's speed, or PAUSED. Polls the engine because pausing stops the ticks that
+   * would otherwise redraw it — the reason a frozen clock used to say nothing.
+   * props: { detail } also spells the rate out.
+   */
+  function ClockBadge(props) {
+    const [, redraw] = useState(0);
+    useEffect(function () {
+      const t = setInterval(function () { redraw(function (n) { return n + 1; }); }, 500);
+      return function () { clearInterval(t); };
+    }, []);
+    const eng = window.SimulationEngine;
+    if (!eng || !eng.describeClock) return null;
+    const c = eng.describeClock();
+    return React.createElement('span', {
+      'data-clock-badge': 'true',
+      title: c.paused ? c.detail + '. Use Action \u25b8 Start Simulation to run it.'
+                      : 'Simulated clock speed: ' + c.detail,
+      style: {
+        fontSize: '10.5px', fontWeight: 800, letterSpacing: '.2px', whiteSpace: 'nowrap',
+        flexShrink: 0, padding: '1px 7px', borderRadius: '999px',
+        color: c.paused ? '#ffd79a' : '#cfe2f7',
+        background: c.paused ? 'rgba(230,162,60,.22)' : 'rgba(91,155,213,.18)',
+        border: '1px solid ' + (c.paused ? '#a5721f' : '#3d6f9e')
+      }
+    }, c.paused ? 'PAUSED' : 'Clock ' + c.label + (props.detail || c.label === '1\u00d7' ? ' \u00b7 ' + c.detail : ''));
+  }
+  window.ClockBadge = ClockBadge;
 
   // ─── Component ──────────────────────────────────────────────────────────────
   function StatusBar() {
@@ -109,7 +146,8 @@ const BottomStatusBar = (function() {
           className: engineRunning ? 'text-green-400' : '',
           style: engineRunning ? null : { color: '#ff9bec' }
         }, '●'),
-        React.createElement('span', null, timestamp),
+        React.createElement('span', { className: 'whitespace-nowrap' }, timestamp),
+        React.createElement(ClockBadge, { detail: true }),
         // Says why the clock is not advancing, rather than leaving a frozen
         // timestamp looking like a stalled app.
         (ovr && ovr.active) ? React.createElement('span', {

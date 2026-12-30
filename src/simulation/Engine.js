@@ -46,6 +46,12 @@
     'pause': 0
   };
 
+  const SPEED_LABELS = {
+    '1x': ['1\u00d7', 'real time'],
+    '60x': ['60\u00d7', '1 simulated hour per minute'],
+    '3600x': ['3600\u00d7', '1 simulated hour per second']
+  };
+
   // ─── Engine State ───────────────────────────────────────────────────────────
 
     /**
@@ -56,7 +62,12 @@
 function seasonalStartRow() {
   const proj = (typeof window !== 'undefined') && window.TMY3Projector;
   if (proj && typeof proj.seasonalRowFor === 'function') {
-    const r = proj.seasonalRowFor(new Date());
+    const now = new Date();
+    const r = proj.seasonalRowFor(now);
+    // Rows are a fixed UTC-4 grid, so outside daylight saving the matching row is
+    // displayed an hour behind the wall clock. Step to the row that shows this hour.
+    const lag = ((now.getHours() - dateForRow(r).getHours() + 36) % 24) - 12;
+    if (r + lag >= 1 && r + lag <= TOTAL_ROWS) return r + lag;
     if (r >= 1 && r <= TOTAL_ROWS) return r;
   }
   return 1;
@@ -288,6 +299,14 @@ function dateForRow(row) {
     }
   }
 
+  /** How the clock is running right now, for the status bar and the exercise bar. */
+  function describeClock() {
+    const d = SPEED_LABELS[speed];
+    if (atEnd) return { paused: true, label: 'Paused', detail: 'End of the weather data' };
+    if (!running || !d) return { paused: true, label: 'Paused', detail: 'The simulated clock is stopped' };
+    return { paused: false, label: d[0], detail: d[1] };
+  }
+
   // ─── Expose as window global ────────────────────────────────────────────────
 
   window.SimulationEngine = {
@@ -314,6 +333,7 @@ function dateForRow(row) {
     setSpeed: setSpeed,
     jumpToDate: jumpToDate,
     getCurrentTimestamp: getCurrentTimestamp,
+    describeClock: describeClock,
     onTick: onTick,
     offTick: offTick,
 

@@ -256,7 +256,12 @@
   function signOut() {
     return getClient().then(function (c) {
       if (!c) return;
-      return c.auth.signOut().then(function () {
+      // Let the last of the student's work land first: once the session is gone the
+      // server refuses it. Capped so a dead connection cannot hold up signing off.
+      return Promise.race([
+        lastAttemptPush,
+        new Promise(function (done) { setTimeout(done, 1500); })
+      ]).then(function () { return c.auth.signOut(); }).then(function () {
         status.signedIn = false;
         notify();
       });
@@ -342,6 +347,7 @@
       goal: row.goal,
       assignment: (row.goal && row.goal.__assignment) || row.assignment || null,
       trends: (row.goal && row.goal.__trends) || null,
+      simSpeed: (row.goal && row.goal.__simSpeed) || undefined,
       assignedTo: (row.goal && row.goal.__assignedTo) || [],
       // Instructor's own answer/explanation, shown to a student only after they submit.
       // Rides in goal like assignment and trends: jsonb, so no schema migration is
@@ -352,6 +358,64 @@
       createdBy: row.created_by,
       createdAt: row.created_at
     };
+  }
+
+  // Active time rides inside the progress jsonb, for the reason instructorNotes rides in
+  // goal: a column of its own would make every attempt save fail on a database that had
+  // not been migrated yet. It is taken back out on the way down, because everything else
+  // in progress is a point value to restore onto the unit.
+  function attemptToRow(attempt, uid) {
+    var progress = Object.assign({}, attempt.progress || {});
+    if (typeof attempt.activeMs === 'number') {
+      progress.__activeMs = Math.round(attempt.activeMs);
+      if (attempt.activePartial) progress.__activePartial = true;
+    }
+    return {
+      exercise_id: attempt.exerciseId,
+      student_id: uid,
+      started_at: attempt.startedAt || new Date().toISOString(),
+      passed_at: attempt.passedAt || attempt.completedAt || null,
+      actions: attempt.actions || [],
+      // The written answer and the saved diagram state. Without these the server
+      // holds only whether a student passed, so a diagnosis exercise — where the
+      // reasoning IS the work — would sync as an empty pass or nothing at all.
+      diagnosis: attempt.diagnosis || null,
+      progress: progress
+    };
+  }
+
+  /** `local` is this browser's copy of the same attempt, if it has one. */
+  function rowToAttempt(a, local) {
+    var progress = Object.assign({}, a.progress || {});
+    var activeMs = progress.__activeMs;
+    var partial = !!progress.__activePartial;
+    delete progress.__activeMs;
+    delete progress.__activePartial;
+    // This browser can be ahead of the server by a push still in flight, and active time
+    // only ever grows, so keep the larger. Matched on start time so an attempt the
+    // instructor reset does not inherit time from the one it replaced.
+    if (local && typeof local.activeMs === 'number' &&
+        new Date(local.startedAt).getTime() === new Date(a.started_at).getTime() &&
+        !(activeMs >= local.activeMs)) {
+      activeMs = local.activeMs;
+      partial = !!local.activePartial;
+    }
+    var out = {
+      exerciseId: a.exercise_id,
+      operator: a.student_id,
+      startedAt: a.started_at,
+      // completedAt is what statusFor reads; passed_at is the column. Mapping only
+      // one of them made every synced attempt look unfinished.
+      passedAt: a.passed_at,
+      completedAt: a.passed_at,
+      passed: !!a.passed_at,
+      diagnosis: a.diagnosis || '',
+      progress: progress,
+      actions: a.actions || []
+    };
+    if (typeof activeMs === 'number') out.activeMs = activeMs;
+    if (partial) out.activePartial = true;
+    return out;
   }
 
   /**
@@ -415,20 +479,12 @@
         // Same reasoning for attempts and groups: an empty server response is
         // "nothing uploaded yet", not "the student has no work".
         if (!atRes.error && (atRes.data || []).length) {
+          var mine = {};
+          (readLocal(ATTEMPT_KEY, []) || []).forEach(function (l) {
+            mine[l.exerciseId + '|' + l.operator] = l;
+          });
           writeLocal(ATTEMPT_KEY, (atRes.data || []).map(function (a) {
-            return {
-              exerciseId: a.exercise_id,
-              operator: a.student_id,
-              startedAt: a.started_at,
-              // completedAt is what statusFor and durationOf read; passed_at is the
-              // column. Mapping only one of them made every synced attempt look unfinished.
-              passedAt: a.passed_at,
-              completedAt: a.passed_at,
-              passed: !!a.passed_at,
-              diagnosis: a.diagnosis || '',
-              progress: a.progress || {},
-              actions: a.actions || []
-            };
+            return rowToAttempt(a, mine[a.exercise_id + '|' + a.student_id]);
           }));
         }
 
@@ -529,7 +585,8 @@
           __instructorNotes: ex.instructorNotes || '',
           // Rides in goal for the same reason assignment does: no column of its own yet,
           // and without this an authored trend is lost on the next sync.
-          __trends: ex.trends || null
+          __trends: ex.trends || null,
+          __simSpeed: ex.simSpeed || null
         });
         return c.from('exercises').upsert({
           id: ex.id,
@@ -568,24 +625,23 @@
   }
 
   /** Attempts are per (exercise, student), so this upserts on that pair. */
+  // One at a time, in order. Each push carries the whole attempt, so a slow older one
+  // landing after a newer one would undo a pass or wind the active time back.
+  var lastAttemptPush = Promise.resolve();
   function pushAttempt(attempt) {
+    var row = attemptToRow(attempt, null);   // as it is now, not when the queue reaches it
+    lastAttemptPush = lastAttemptPush.then(function () { return sendAttempt(row); });
+    return lastAttemptPush;
+  }
+
+  function sendAttempt(row) {
     return getClient().then(function (c) {
       if (!c) return { ok: false, local: true };
       return c.auth.getUser().then(function (u) {
         var uid = u && u.data && u.data.user && u.data.user.id;
         if (!uid) return { ok: false };
-        return c.from('attempts').upsert({
-          exercise_id: attempt.exerciseId,
-          student_id: uid,
-          started_at: attempt.startedAt || new Date().toISOString(),
-          passed_at: attempt.passedAt || attempt.completedAt || null,
-          actions: attempt.actions || [],
-          // The written answer and the saved diagram state. Without these the server
-          // holds only whether a student passed, so a diagnosis exercise — where the
-          // reasoning IS the work — would sync as an empty pass or nothing at all.
-          diagnosis: attempt.diagnosis || null,
-          progress: attempt.progress || {}
-        }, { onConflict: 'exercise_id,student_id' }).then(function (r) {
+        row.student_id = uid;
+        return c.from('attempts').upsert(row, { onConflict: 'exercise_id,student_id' }).then(function (r) {
           if (r.error) { fail('pushAttempt', r.error); return { ok: false }; }
           return { ok: true };
         });
@@ -712,6 +768,8 @@
   }
 
   window.SupabaseBackend = {
+    _attemptToRow: attemptToRow,
+    _rowToAttempt: rowToAttempt,
     pushReviewFlag: pushReviewFlag,
     pushGroup: pushGroup,
     pushProfileName: pushProfileName,

@@ -113,10 +113,7 @@
 
     function start(ex) {
       ES.startAttempt(ex.id, auth.operator);
-      // Begin counting active time. The timer stops itself on sign-out, on the tab being
-      // hidden, and when the exercise is left — so the duration an instructor grades on
-      // is time actually spent, not wall-clock since the student first pressed START.
-      if (ES.startTimer) ES.startTimer(ex.id, auth.operator);
+      // Also starts the active-time timer and sets the clock speed (ExerciseSession).
       setActiveId(ex.id);
       window.location.hash = '#/symmetre/' + ex.unitId;
     }
@@ -205,7 +202,8 @@
                   }, status === 'not-started' ? 'START' : (status === 'passed' ? 'REVIEW AGAIN' : 'RESUME')),
                   attempt && attempt.startedAt ? React.createElement('span', {
                     style: { fontSize: '10.5px', color: '#6f7f97' }
-                  }, (attempt.passed ? 'Completed in ' : 'Time so far ') + ES.durationOf(attempt)) : null
+                  }, typeof attempt.activeMs !== 'number' ? 'Time not recorded'
+                     : (attempt.passed ? 'Completed in ' : 'Time so far ') + ES.durationOf(attempt)) : null
                 )
               );
             })
@@ -398,6 +396,7 @@
                  background: 'rgba(230,162,60,.18)', border: '1px solid #a5721f',
                  color: '#ffd79a' }
       }, gap) : null,
+      window.ClockBadge ? React.createElement(window.ClockBadge, null) : null,
 
       // The 3s hold that guards against a value passing through on its way somewhere
       // wrong is short enough that showing a progress bar for it read as the app
@@ -443,7 +442,10 @@
       offExerciseUnit(ex) ? null : React.createElement('button', {
         type: 'button',
         title: 'Put the unit back to the exercise starting state',
-        onClick: function () { ES.applySetup(ex); },
+        onClick: function () {
+          ES.applySetup(ex);
+          if (window.ExerciseSession) window.ExerciseSession.applySpeed();
+        },
         style: { padding: '3px 10px', borderRadius: '5px', fontSize: '10.5px', fontWeight: 800,
                  fontFamily: 'inherit', cursor: 'pointer', border: '1px solid rgba(255,255,255,.35)',
                  background: 'rgba(255,255,255,.1)', color: 'inherit' }
@@ -454,8 +456,7 @@
           ? 'Leave preview — nothing was saved'
           : 'Leave the exercise — your progress is kept',
         onClick: function () {
-          // Final beat before leaving, so the partial interval since the last one counts.
-          if (ES.stopTimer && !preview) ES.stopTimer(ex.id, auth.operator);
+          // Also saves the time counted since the last beat (ExerciseSession).
           setActiveId(null);
         },
         style: { padding: '3px 10px', borderRadius: '5px', fontSize: '10.5px', fontWeight: 800,
