@@ -120,6 +120,7 @@
     // was already true on open, so a student passed without acting and the written answer,
     // which IS the work, counted for nothing.
     var [diagnosisOnly, setDiagnosisOnly] = useState(false);
+    var [simSpeed, setSimSpeed] = useState('1x');
     // Captured points the student should receive as normal operation rather than as an
     // override. Held as a list of keys so an exercise can mix both — a visible override to
     // find plus a quiet value that only shows up in behaviour.
@@ -496,6 +497,7 @@
         trends: (window.TrendAuthoring && window.TrendAuthoring.draftAll())
           ? window.TrendAuthoring.draftAll() : null,
         weather: snap.weather,
+        simSpeed: simSpeed,
         goal: {
           // No measured target: evaluate() passes on a saved diagnosis instead.
           diagnosisOnly: diagnosisOnly || undefined,
@@ -769,6 +771,17 @@
               React.createElement('div', { style: { fontWeight: 700, marginBottom: '3px' } },
                 criterion.citation),
               React.createElement('div', { style: { color: '#9db0c8' } }, criterion.rationale)
+            ) : null,
+
+            window.ExerciseSession ? React.createElement('div', { style: { marginTop: '9px' } },
+              React.createElement('div', { style: labelStyle() }, 'CLOCK SPEED'),
+              React.createElement('select', {
+                value: simSpeed, onChange: function (e) { setSimSpeed(e.target.value); },
+                title: 'How fast the simulated clock runs while a student works on this',
+                style: Object.assign({}, fieldStyle(), { width: '100%', marginTop: '3px' })
+              }, window.ExerciseSession.SPEED_OPTIONS.map(function (o) {
+                return React.createElement('option', { key: o.value, value: o.value }, o.label);
+              }))
             ) : null,
 
             React.createElement('div', { style: Object.assign({}, labelStyle(), { marginTop: '9px' }) }, 'COMPLETE WHEN'),

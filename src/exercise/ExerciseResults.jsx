@@ -138,6 +138,7 @@
         target: String((ex.goal && ex.goal.target) != null ? ex.goal.target : ''),
         tolerance: String((ex.goal && ex.goal.tolerance) != null ? ex.goal.tolerance : ''),
         published: !!ex.published,
+        simSpeed: window.ExerciseSession ? window.ExerciseSession.speedFor(ex) : ex.simSpeed,
         // Copied, not referenced, so editing a value does not mutate the saved record
         // before SAVE CHANGES is pressed.
         setup: Object.assign({}, ex.setup || {}),
@@ -179,6 +180,7 @@
         instructions: draft.instructions,
         instructorNotes: draft.instructorNotes,
         published: !!draft.published,
+        simSpeed: draft.simSpeed,
         goal: Object.assign({}, ex.goal, {
           key: draft.goalKey || ex.goal.key,
           comparator: draft.comparator || ex.goal.comparator,
@@ -338,7 +340,13 @@
               : null
           ),
           statusPill(status),
-          React.createElement('span', { style: { fontSize: '11px', color: '#9db0c8', width: '86px' } },
+          React.createElement('span', {
+            title: 'Active time: counted while the exercise is open and the student has ' +
+                   'clicked or typed in the last 2 minutes.' +
+                   (attempt && attempt.activePartial
+                     ? ' The + means work before active time was recorded is not included.' : ''),
+            style: { fontSize: '11px', color: '#9db0c8', width: '86px', whiteSpace: 'nowrap' }
+          },
             attempt ? (ES.durationOf(attempt) || '—') : '—'),
           React.createElement('div', { style: { flex: 1 } }),
           actions.length
@@ -657,6 +665,16 @@
                 'Published'
               )
             ),
+            window.ExerciseSession ? React.createElement('div', { style: { marginTop: '10px' } },
+              React.createElement('div', { style: EDIT_LBL }, 'CLOCK SPEED'),
+              React.createElement('select', {
+                value: draft.simSpeed,
+                onChange: function (e) { setDraft(Object.assign({}, draft, { simSpeed: e.target.value })); },
+                style: Object.assign({}, EDIT_IN, { width: '100%' })
+              }, window.ExerciseSession.SPEED_OPTIONS.map(function (o) {
+                return React.createElement('option', { key: o.value, value: o.value }, o.label);
+              }))
+            ) : null,
             // ── Who gets it ────────────────────────────────────────────────────
             React.createElement('div', { style: Object.assign({}, EDIT_LBL, { marginTop: '10px' }) }, 'ASSIGNED TO'),
             React.createElement('div', { style: { display: 'flex', gap: '4px', marginBottom: '7px' } },

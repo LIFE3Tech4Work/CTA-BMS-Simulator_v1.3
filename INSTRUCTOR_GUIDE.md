@@ -194,6 +194,8 @@ The simulator evaluates these in real-time:
 - **Building**: Four Seasons Hotel NYC Downtown (365,000 sqft)
 - **Points**: 27 BMS points across AHU-4-4, AHU-4-6, Outdoor, Cooling Tower
 - **Speed options**: 1× (real-time), 60× (1 hour/minute), 3600× (1 hour/second), Pause
+- **Exercises**: run at 1× unless you choose another clock speed when you save or edit the exercise. The board returns to its previous speed on EXIT. The status bar and the exercise bar show the current speed, or PAUSED.
+- **Active time** (Exercise Report): counted while the exercise is open, its tab is visible, and the student has clicked or typed in the last 2 minutes. "not recorded" means the attempt is from before active time was saved; a trailing + means only part of an older attempt was counted.
 
 ---
 

@@ -215,7 +215,7 @@
       startedAt: new Date().toISOString(),
       completedAt: null, passed: false, actions: [], progress: {},
       // Time genuinely spent on the exercise, accumulated in beat().
-      activeMs: 0, lastBeatAt: null
+      activeMs: 0
     };
     // Restarting keeps the original start time and log: a student who resets is
     // still on the same attempt, and hiding that from the instructor would make
@@ -453,18 +453,14 @@
     if (!passed && heldMs >= HOLD_MS && attempt) {
       attempt.passed = true;
       attempt.completedAt = new Date().toISOString();
-      saveAttempt(attempt);
-      // The pass is the thing an instructor's report is built from, so it goes to
-      // the server the moment it happens rather than waiting for the next sync.
-      var Bp = be();
-      if (Bp) {
-        Bp.pushAttempt({
-          exerciseId: attempt.exerciseId,
-          startedAt: attempt.startedAt,
-          passedAt: attempt.completedAt,
-          actions: attempt.actions || []
-        });
+      if (timer && timer.exerciseId === ex.id && timer.operator === operator) {
+        settle(now);
+        addPending(attempt);
+        clearTimer();
       }
+      // saveAttempt pushes the whole attempt. A second, partial push used to follow it
+      // and blanked the diagnosis and progress the server had just been given.
+      saveAttempt(attempt);
       passed = true;
     }
     return { ok: true, value: res.value, heldMs: heldMs, passed: passed };
@@ -493,73 +489,88 @@
     return (ex && ex.goal && ex.goal.standard) ? ex.goal.standard : null;
   }
 
-  // Longer than this between heartbeats and the student was not working: signed out,
-  // closed the tab, or walked away. 90s is comfortably above the 20s beat, so ordinary
-  // scheduling jitter never trims real work.
-  var IDLE_CUTOFF_MS = 90000;
+  // ─── Active time ────────────────────────────────────────────────────────────
+  // Time spent working, not time since the exercise was opened. It counts while the
+  // tab is visible and the student has clicked or typed within the last two minutes.
+  var IDLE_MS = 120000;
   var BEAT_MS = 20000;
-  var beatTimer = null;
+  var timer = null;   // { exerciseId, operator, mark, lastInput, pendingMs, interval }
 
-  /**
-   * Add the time since the last beat to the attempt's active total. Called on a timer
-   * while the exercise is open and focused, and once more on the way out, so the final
-   * partial interval is not lost.
-   */
-  function beat(exerciseId, operator) {
-    var a = attemptFor(exerciseId, operator);
-    if (!a || a.passed) return;
-    var now = Date.now();
-    var last = a.lastBeatAt ? new Date(a.lastBeatAt).getTime() : now;
-    var gap = now - last;
-    // A gap beyond the cutoff is idle time, not work — count nothing for it.
-    if (gap > 0 && gap <= IDLE_CUTOFF_MS) {
-      a.activeMs = (a.activeMs || 0) + gap;
-    }
-    a.lastBeatAt = new Date(now).toISOString();
-    saveAttempt(a);
+  /** Move the counted-up-to mark to `now`, adding only the part that was active. */
+  function settle(now) {
+    if (!timer) return;
+    var hidden = typeof document !== 'undefined' && document.hidden && !timer.closing;
+    var end = Math.min(now, timer.lastInput + IDLE_MS);
+    if (!hidden && end > timer.mark) timer.pendingMs += end - timer.mark;
+    timer.mark = now;
   }
 
-  /**
-   * Start counting for this attempt. Stops on sign-out, on the tab being hidden, and
-   * when the exercise is left — each of those is a moment the student is demonstrably
-   * not working, and each writes a final beat first so nothing in progress is dropped.
-   */
+  /** Fold counted time into an attempt. The caller saves it. */
+  function addPending(attempt) {
+    if (!timer || timer.pendingMs <= 0) return false;
+    // No activeMs means the attempt predates saved time, so what is counted from here
+    // is only part of the work and has to say so.
+    if (typeof attempt.activeMs !== 'number') {
+      attempt.activeMs = 0;
+      attempt.activePartial = true;
+    }
+    attempt.activeMs += timer.pendingMs;
+    timer.pendingMs = 0;
+    return true;
+  }
+
+  /** Write counted time to the attempt, and so to the server. Idle time writes nothing. */
+  function beat() {
+    if (!timer) return;
+    settle(Date.now());
+    var a = attemptFor(timer.exerciseId, timer.operator);
+    if (!a || a.passed) { clearTimer(); return; }
+    if (addPending(a)) saveAttempt(a);
+  }
+
+  function clearTimer() {
+    if (timer) clearInterval(timer.interval);
+    timer = null;
+  }
+
+  /** Start counting for this attempt. Does nothing if it is already being counted. */
   function startTimer(exerciseId, operator) {
+    if (timer && timer.exerciseId === exerciseId && timer.operator === operator) return;
     stopTimer();
     var a = attemptFor(exerciseId, operator);
     if (!a || a.passed) return;
-    // Reset the mark so the gap since a previous session is not counted as work.
-    a.lastBeatAt = new Date().toISOString();
-    saveAttempt(a);
-    beatTimer = setInterval(function () {
-      // A hidden tab is not work. Skipping the beat leaves lastBeatAt stale, and the
-      // gap check above then discards the whole away period when they return.
-      if (typeof document !== 'undefined' && document.hidden) return;
-      beat(exerciseId, operator);
-    }, BEAT_MS);
+    var now = Date.now();
+    timer = { exerciseId: exerciseId, operator: operator, mark: now, lastInput: now,
+              pendingMs: 0, interval: setInterval(beat, BEAT_MS) };
   }
 
-  function stopTimer(exerciseId, operator) {
-    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
-    if (exerciseId && operator) beat(exerciseId, operator);
+  /** Save what has been counted and stop. */
+  function stopTimer() {
+    beat();
+    clearTimer();
   }
 
+  function onInput() {
+    if (!timer) return;
+    var now = Date.now();
+    settle(now);
+    timer.lastInput = now;
+  }
+
+  /**
+   * "1h 05m", or "not recorded" for an attempt from before active time was saved. Never
+   * derived from the start and finish dates: those measure the calendar, and an exercise
+   * opened on Monday and passed on Wednesday is not two days of work. A trailing + marks
+   * an older attempt that was only counted from part-way through.
+   */
   function durationOf(attempt) {
     if (!attempt) return null;
-    // Prefer accumulated active time. Attempts recorded before this existed have no
-    // activeMs, so they fall back to the old elapsed figure rather than reading zero.
-    var ms;
-    if (typeof attempt.activeMs === 'number' && attempt.activeMs > 0) {
-      ms = attempt.activeMs;
-    } else {
-      if (!attempt.startedAt) return null;
-      var end = attempt.completedAt ? new Date(attempt.completedAt) : new Date();
-      ms = end - new Date(attempt.startedAt);
-    }
-    if (!isFinite(ms) || ms < 0) return null;
+    var ms = attempt.activeMs;
+    if (typeof ms !== 'number' || !isFinite(ms) || ms < 0) return 'not recorded';
     var mins = Math.floor(ms / 60000);
-    var secs = Math.floor((ms % 60000) / 1000);
-    return mins + 'm ' + (secs < 10 ? '0' : '') + secs + 's';
+    var h = Math.floor(mins / 60), m = mins % 60;
+    var text = h ? h + 'h ' + (m < 10 ? '0' : '') + m + 'm' : (m ? m + 'm' : 'under 1m');
+    return text + (attempt.activePartial ? '+' : '');
   }
 
   function statusFor(ex, operator) {
@@ -1560,7 +1571,7 @@
       // them out meant a corrected fault looked identical to the broken version: the
       // refresh skipped it, students kept the fault-free copy, and nine of them passed a
       // 0-point exercise in three seconds.
-      sensorFaults: e.sensorFaults, autoKeys: e.autoKeys,
+      sensorFaults: e.sensorFaults, autoKeys: e.autoKeys, simSpeed: e.simSpeed,
       weather: e.weather, goal: e.goal, published: e.published,
       assignedTo: (e.assignedTo || []).slice().sort()
     });
@@ -1729,12 +1740,25 @@
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('beforeunload', function () {
       try { saveActiveProgress(); } catch (e) {}
+      try { beat(); } catch (e) {}
     });
+    // Capture phase, so a control that stops propagation still counts as work.
+    window.addEventListener('pointerdown', onInput, true);
+    window.addEventListener('keydown', onInput, true);
     // Fires when a tab is backgrounded or the browser is closed on mobile, where
     // beforeunload is unreliable.
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden') {
         try { saveActiveProgress(); } catch (e) {}
+        // The tab was visible until this moment, so count up to it before pausing.
+        if (timer) {
+          timer.closing = true;
+          try { beat(); } catch (e) {}
+          if (timer) timer.closing = false;
+        }
+      } else {
+        // Hidden time is skipped by settle(), which still moves the mark forward.
+        if (timer) timer.mark = Date.now();
       }
     });
   }

@@ -118,10 +118,7 @@ const SymmetreAppChrome = (function() {
         // a student has stopped working, and without this the attempt kept accruing
         // time until the next beat noticed the gap.
         if (window.ExerciseStore && window.ExerciseStore.stopTimer) {
-          try {
-            var actEx = window.ExerciseStore.activeExercise && window.ExerciseStore.activeExercise();
-            window.ExerciseStore.stopTimer(actEx && actEx.id, window.CTAAuthOperator);
-          } catch (e) {}
+          try { window.ExerciseStore.stopTimer(); } catch (e) {}
         }
         // Clear the Supabase session too, not just the app's own auth state. Without
         // this a student's session token stays on the machine after they sign off —
@@ -250,6 +247,7 @@ const SymmetreAppChrome = (function() {
           try { activeId = localStorage.getItem('cta_exercise_active'); } catch (e) {}
           var activeEx = (ES && activeId) ? ES.getExercise(activeId) : null;
           if (activeEx && ES.applySetup) ES.applySetup(activeEx);
+          if (window.ExerciseSession) window.ExerciseSession.applySpeed();
           return;
         }
         // ─── Full simulation reset ───────────────────────────────────────────

@@ -425,6 +425,7 @@
   <script src="exercise/StudentRoster.js"></script>
   <script src="exercise/ashraeCriteria.js"></script>
   <script src="exercise/ExerciseStore.js"></script>
+  <script src="exercise/ExerciseSession.js"></script>
   <script src="simulation/FaultEngine.js"></script>
   <script src="simulation/LL97Accumulator.js"></script>
   <script src="simulation/AHU23Controller.js"></script>
@@ -525,8 +526,9 @@
           }
         });
 
-        // 3. Start the engine at default speed
-        window.SimulationEngine.setSpeed('60x');
+        // 3. Start the engine at the board's speed, or the open exercise's
+        window.SimulationEngine.setSpeed(
+          window.ExerciseSession ? window.ExerciseSession.bootSpeed() : '60x');
         window.SimulationEngine.start();
       }
     }

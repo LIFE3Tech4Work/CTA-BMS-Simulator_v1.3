@@ -530,6 +530,11 @@ function App() {
   // level, and it is opened from the board, the panels and the alarm list — threading
   // a prop through all three would leave whichever one forgot it showing the tab.
   window.CTAAuthLevel = (authState && authState.securityLevel) || null;
+  // Signing in or out opens or closes whatever exercise was left active, so its timer
+  // and clock speed follow the operator as well as the START and EXIT buttons.
+  useEffect(function () {
+    if (window.ExerciseSession) window.ExerciseSession.sync();
+  }, [authState && authState.operator, authState && authState.securityLevel]);
   window.setAuthState = setAuthState;
   window.setModeState = setModeState;
   window.setSimulationState = setSimulationState;
